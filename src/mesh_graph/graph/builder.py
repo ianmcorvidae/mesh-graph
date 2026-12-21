@@ -12,9 +12,9 @@ from mesh_graph.db import (
     get_links_for_nodes,
     get_links_for_trace,
     get_node_attrs,
+    get_routes_links_between_nodes,
     get_trace_for_selector,
     get_uplinks_for_trace,
-    get_routes_links_between_nodes,
 )
 from mesh_graph.observability import traced_span
 from mesh_graph.utils import int_to_hex_color, node_id_format, node_id_str
@@ -792,6 +792,70 @@ def build_node_graph(
     return G
 
 
+def compute_route_paths(
+    conn: sqlite3.Connection,
+    from_node: int,
+    to_node: int,
+    *,
+    start_ts: Optional[int] = None,
+    end_ts: Optional[int] = None,
+    direction: Literal["both", "out", "in"] = "both",
+) -> tuple[dict[tuple[tuple, bool], int], dict[tuple[tuple, bool], dict[tuple, list[float]]]]:
+    """Aggregate shortest paths and per-hop SNRs between two nodes across matching traces."""
+    if from_node == to_node:
+        return {}, {}
+
+    links = get_routes_links_between_nodes(
+        conn, node_a=from_node, node_b=to_node, start_ts=start_ts, end_ts=end_ts
+    )
+
+    traces: dict[tuple, list] = {}
+    for row in links:
+        key = (row["trace_id"], row["from_id"], row["to_id"], row["is_reply"])
+        traces.setdefault(key, []).append(row)
+
+    path_counts: dict[tuple[tuple, bool], int] = {}
+    path_edge_snrs: dict[tuple[tuple, bool], dict[tuple, list[float]]] = {}
+
+    for trace_links in traces.values():
+        TG = nx.DiGraph()
+        for link in trace_links:
+            TG.add_edge(link["link_start"], link["link_end"], snr=link["snr"])
+
+        if not (TG.has_node(from_node) and TG.has_node(to_node)):
+            continue
+
+        if direction in ("both", "out"):
+            try:
+                path_ab = nx.shortest_path(TG, source=from_node, target=to_node)
+                path_key = (tuple(path_ab), False)
+                path_counts[path_key] = path_counts.get(path_key, 0) + 1
+                snrs_by_hop = path_edge_snrs.setdefault(path_key, {})
+                for i in range(len(path_ab) - 1):
+                    u, v = path_ab[i], path_ab[i + 1]
+                    snr = TG[u][v].get("snr")
+                    if snr is not None:
+                        snrs_by_hop.setdefault((u, v), []).append(float(snr))
+            except nx.NetworkXNoPath:
+                pass
+
+        if direction in ("both", "in"):
+            try:
+                path_ba = nx.shortest_path(TG, source=to_node, target=from_node)
+                path_key = (tuple(path_ba), True)
+                path_counts[path_key] = path_counts.get(path_key, 0) + 1
+                snrs_by_hop = path_edge_snrs.setdefault(path_key, {})
+                for i in range(len(path_ba) - 1):
+                    u, v = path_ba[i], path_ba[i + 1]
+                    snr = TG[u][v].get("snr")
+                    if snr is not None:
+                        snrs_by_hop.setdefault((u, v), []).append(float(snr))
+            except nx.NetworkXNoPath:
+                pass
+
+    return path_counts, path_edge_snrs
+
+
 def build_routes_graph(
     conn: sqlite3.Connection,
     from_node: int,
@@ -801,75 +865,30 @@ def build_routes_graph(
     min_count: int = 0,
     direction: Literal["both", "out", "in"] = "both",
     clickable: bool = False,
-) -> nx.DiGraph:
-    links = get_routes_links_between_nodes(
-        conn, node_a=from_node, node_b=to_node, start_ts=start_ts, end_ts=end_ts
+) -> nx.MultiDiGraph:
+    path_counts, path_edge_snrs = compute_route_paths(
+        conn,
+        from_node,
+        to_node,
+        start_ts=start_ts,
+        end_ts=end_ts,
+        direction=direction,
     )
-    
-    # Group links by trace_id and is_reply
-    traces = {}
-    for row in links:
-        key = (row['trace_id'], row['is_reply'])
-        traces.setdefault(key, []).append(row)
-        
-    path_counts = {}
-    path_edges = {}
-    
-    for (trace_id, is_reply), trace_links in traces.items():
-        TG = nx.DiGraph()
-        for link in trace_links:
-            TG.add_edge(link['link_start'], link['link_end'], snr=link['snr'])
-            
-        if not (TG.has_node(from_node) and TG.has_node(to_node)):
-            continue
-            
-        try:
-            path_ab = nx.shortest_path(TG, source=from_node, target=to_node)
-            if direction in ("both", "out"):
-                path_key = (tuple(path_ab), False)
-                path_counts[path_key] = path_counts.get(path_key, 0) + 1
-                if path_key not in path_edges:
-                    edges = []
-                    for i in range(len(path_ab) - 1):
-                        u = path_ab[i]
-                        v = path_ab[i+1]
-                        snr = TG[u][v].get('snr')
-                        edges.append((u, v, snr))
-                    path_edges[path_key] = edges
-        except nx.NetworkXNoPath:
-            pass
-            
-        try:
-            path_ba = nx.shortest_path(TG, source=to_node, target=from_node)
-            if direction in ("both", "in"):
-                path_key = (tuple(path_ba), True)
-                path_counts[path_key] = path_counts.get(path_key, 0) + 1
-                if path_key not in path_edges:
-                    edges = []
-                    for i in range(len(path_ba) - 1):
-                        u = path_ba[i]
-                        v = path_ba[i+1]
-                        snr = TG[u][v].get('snr')
-                        edges.append((u, v, snr))
-                    path_edges[path_key] = edges
-        except nx.NetworkXNoPath:
-            pass
-                
+
     G = nx.MultiDiGraph()
-    
-    relevant_nodenums = set()
-    edge_counts = {}
-    edge_snrs = {}
-    
+
+    relevant_nodenums: set[int] = set()
+    edge_counts: dict[tuple, int] = {}
+    edge_snrs: dict[tuple, list[float]] = {}
     max_edge_count = 0
-    
-    # Filter by min_count and aggregate edge statistics
+
     for (path, is_inbound), count in path_counts.items():
         if count <= min_count:
             continue
-            
-        edges = path_edges[(path, is_inbound)]
-        for (u, v, snr) in edges:
+
+        snrs_by_hop = path_edge_snrs.get((path, is_inbound), {})
+        for i in range(len(path) - 1):
+            u, v = path[i], path[i + 1]
             if isinstance(u, int):
                 relevant_nodenums.add(u)
             if isinstance(v, int):
@@ -877,20 +896,20 @@ def build_routes_graph(
             edge_key = (u, v, is_inbound)
             edge_counts[edge_key] = edge_counts.get(edge_key, 0) + count
             max_edge_count = max(max_edge_count, edge_counts[edge_key])
-            
-            if snr is not None:
-                if edge_key not in edge_snrs:
-                    edge_snrs[edge_key] = []
-                edge_snrs[edge_key].append(float(snr))
-                
+
+            hop_snrs = snrs_by_hop.get((u, v))
+            if hop_snrs:
+                edge_snrs.setdefault(edge_key, []).extend(hop_snrs)
+
     if not relevant_nodenums:
         # Return empty graph with source and target nodes so they at least appear
         G.add_node(node_id_format(from_node))
-        G.add_node(node_id_format(to_node))
+        if to_node != from_node:
+            G.add_node(node_id_format(to_node))
         return G
-        
+
     all_attrs = get_node_attrs(conn, relevant_nodenums=relevant_nodenums)
-    
+
     for (u, v, is_inbound), e_count in edge_counts.items():
         if is_inbound:
             # Path went B -> A. u is closer to B, v is closer to A.
@@ -904,24 +923,21 @@ def build_routes_graph(
             start_name = node_id_format(u)
             end_name = node_id_format(v)
             arrow_dir = "forward"
-            
-        # Calculate penwidth (1.0 to 10.0 based on relative frequency)
+
         if max_edge_count > 1:
-            # linear scaling
             penwidth = 1.0 + 9.0 * ((e_count - 1) / (max_edge_count - 1))
         else:
             penwidth = 1.0
-            
-        # Formatting label (count + snr)
+
         label_parts = [f"Count: {e_count}"]
         snrs = edge_snrs.get((u, v, is_inbound), [])
         if snrs:
             avg_snr = sum(snrs) / len(snrs)
             label_parts.append(f"Avg SNR: {avg_snr:.1f} dB")
-            
+
         color = _xor_link_color(u, v)
         style = "dashed" if is_inbound else "solid"
-            
+
         G.add_edge(
             start_name,
             end_name,
@@ -931,75 +947,23 @@ def build_routes_graph(
             penwidth=penwidth,
             label="\\n".join(label_parts),
             weight=e_count,
-            dir=arrow_dir
+            dir=arrow_dir,
         )
-        
-    nx.set_node_attributes(G, all_attrs)
-    
-    from_str = node_id_format(from_node)
-    to_str = node_id_format(to_node)
-    
-    if G.has_node(from_str):
-        G.nodes[from_str].update({"style": "filled", "fillcolor": "#ffa9a9"})
-    if G.has_node(to_str):
-        G.nodes[to_str].update({"style": "filled", "fillcolor": "#a9a9ff"})
-        
-    G.graph["rank_source_node"] = from_str
-    G.graph["rank_sink_node"] = to_str
-    
-    if clickable:
-        _set_clickable_nodes(G)
-        
-    return G
-        
-    all_attrs = get_node_attrs(conn, relevant_nodenums=relevant_nodenums)
-    
-    for (u, v), e_count in edge_counts.items():
-        start_name = node_id_format(u)
-        end_name = node_id_format(v)
-        
-        # Calculate penwidth (1.0 to 10.0 based on relative frequency)
-        if max_edge_count > 1:
-            # linear scaling
-            penwidth = 1.0 + 9.0 * ((e_count - 1) / (max_edge_count - 1))
-        else:
-            penwidth = 1.0
-            
-        # Formatting label (count + snr)
-        label_parts = [f"Count: {e_count}"]
-        snrs = edge_snrs.get((u, v), [])
-        if snrs:
-            avg_snr = sum(snrs) / len(snrs)
-            label_parts.append(f"Avg SNR: {avg_snr:.1f} dB")
-            
-        color = _xor_link_color(u, v)
-            
-        G.add_edge(
-            start_name,
-            end_name,
-            color=color,
-            fontcolor=color,
-            style="solid",
-            penwidth=penwidth,
-            label="\\n".join(label_parts),
-            weight=e_count
-        )
-        
-    nx.set_node_attributes(G, all_attrs)
-    
-    from_str = node_id_format(from_node)
-    to_str = node_id_format(to_node)
-    
-    if G.has_node(from_str):
-        G.nodes[from_str].update({"style": "filled", "fillcolor": "#ffa9a9"})
-    if G.has_node(to_str):
-        G.nodes[to_str].update({"style": "filled", "fillcolor": "#a9a9ff"})
-        
-    G.graph["rank_source_node"] = from_str
-    G.graph["rank_sink_node"] = to_str
-    
-    if clickable:
-        _set_clickable_nodes(G)
-        
-    return G
 
+    nx.set_node_attributes(G, all_attrs)
+
+    from_str = node_id_format(from_node)
+    to_str = node_id_format(to_node)
+
+    if G.has_node(from_str):
+        G.nodes[from_str].update({"style": "filled", "fillcolor": "#ffa9a9"})
+    if G.has_node(to_str):
+        G.nodes[to_str].update({"style": "filled", "fillcolor": "#a9a9ff"})
+
+    G.graph["rank_source_node"] = from_str
+    G.graph["rank_sink_node"] = to_str
+
+    if clickable:
+        _set_clickable_nodes(G)
+
+    return G

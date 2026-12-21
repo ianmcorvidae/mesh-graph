@@ -1,4 +1,4 @@
-﻿{% extends "base.html" %}
+{% extends "base.html" %}
 {% block title %}Routes{% endblock %}
 {% block content %}
 <div x-data="routesControls()" x-init="init()" class="routes-page">
@@ -6,14 +6,14 @@
   .routes-controls-wrapper { display: flex; flex-direction: column; gap: 1rem; margin-bottom: 1rem; }
   .slider-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
   .slider-row > input[type="range"] { flex-grow: 1; min-width: 150px; }
-  
+
   @media (max-width: 600px) {
     .slider-row { flex-direction: column; align-items: stretch; }
     .slider-row > span { text-align: center; }
   }
 </style>
 <h1>Routes</h1>
-  
+
   <div class="controls">
     <label style="position: relative;">From Node
       <input type="search" placeholder="Search by name or !id..." autocomplete="off" x-model="fromNode" @input.debounce.300ms="searchNodes('from', fromNode); onChange()" @focus="if(fromNode.length > 0) searchNodes('from', fromNode)" @click.away="fromOpen = false">
@@ -25,7 +25,7 @@
         </template>
       </div>
     </label>
-    
+
     <label style="position: relative;">To Node
       <input type="search" placeholder="Search by name or !id..." autocomplete="off" x-model="toNode" @input.debounce.300ms="searchNodes('to', toNode); onChange()" @focus="if(toNode.length > 0) searchNodes('to', toNode)" @click.away="toOpen = false">
       <div x-show="toOpen && toResults.length > 0" style="position:absolute; top:100%; left:0; width:100%; min-width:300px; background:var(--surface); border:1px solid var(--border); z-index:50; max-height:200px; overflow-y:auto; box-shadow:0 4px 6px rgba(0,0,0,0.1); border-radius: 0.25rem;">
@@ -36,7 +36,7 @@
         </template>
       </div>
     </label>
-    
+
     <label>Direction
       <select x-model="direction" @change="onChange()">
         <option value="both">Both</option>
@@ -44,16 +44,16 @@
         <option value="in">Inbound</option>
       </select>
     </label>
-    
+
     <label>Start
       <input type="datetime-local" x-model="start" @change="onTimeChange()">
     </label>
-    
+
     <label>End
       <input type="datetime-local" x-model="end" @change="onTimeChange()">
     </label>
   </div>
-  
+
   <div class="controls">
     <div class="slider-row" style="width: 100%;">
       <span>Hide routes used this many times or fewer:</span>
@@ -62,10 +62,10 @@
       <span style="white-space: nowrap;">Displaying <strong x-text="visiblePaths"></strong>/<strong x-text="totalPaths"></strong> paths</span>
     </div>
   </div>
-  
+
   <div class="graph-container" :class="{ loading: loading }" @wheel.prevent>
     <div x-show="loading" class="spinner"></div>
-    <div class="zoom-controls" x-show="!loading" x-cloak>
+    <div class="zoom-controls" x-show="!loading && typeof initPanZoom === 'function'" x-cloak>
       <button type="button" @click="
         let obj = Array.isArray($refs.graphObj) ? $refs.graphObj[0] : $refs.graphObj;
         if (obj && obj.__panZoom) { obj.__panZoom.zoomIn(); }
@@ -76,14 +76,14 @@
       " title="Zoom Out">-</button>
       <button type="button" @click="
         let obj = Array.isArray($refs.graphObj) ? $refs.graphObj[0] : $refs.graphObj;
-        if (obj && obj.__panZoom) { obj.__panZoom.resetZoom(); obj.__panZoom.center(); }
+        if (obj && obj.__panZoom) { obj.__panZoom.reset(); }
       " title="Reset Zoom">↺</button>
     </div>
-    
+
     <template x-if="isValid()">
       <template x-for="url in [graphUrl]" :key="url">
         <object x-ref="graphObj" :data="url" type="image/svg+xml"
-                @load="loading = false; setTimeout(() => initPanZoom($el), 50)" @error="loading = false"
+                @load="loading = false; if (typeof initPanZoom === 'function') setTimeout(() => initPanZoom($el), 50)" @error="loading = false"
                 x-cloak></object>
       </template>
     </template>
@@ -114,7 +114,7 @@ function routesControls() {
     pathFreqs: [],
     userSetTime: hasTimeInUrl,
     loading: false,
-    
+
     async searchNodes(target, query) {
         if (query.length < 1) {
             this[target + 'Results'] = [];
@@ -128,7 +128,7 @@ function routesControls() {
             console.error(e);
         }
     },
-    
+
     selectNode(target, node) {
         const hex = '!' + node.nodenum.toString(16).padStart(8, '0');
         const formatted = (node.long_name || '') + ' (' + (node.short_name || '') + ') - ' + hex;
@@ -140,7 +140,7 @@ function routesControls() {
     isValid() {
       return this.fromNode.includes('!') && this.toNode.includes('!');
     },
-    
+
     get graphUrl() {
       if (!this.isValid()) return '';
       const q = new URLSearchParams({ format: 'svg', clickable: 'true' });
@@ -152,13 +152,12 @@ function routesControls() {
       q.set('min_count', this.minCount);
       return '/graph/routes?' + q.toString();
     },
-    
+
     onTimeChange() {
       this.userSetTime = true;
-      this.fetchMaxCount();
       this.onChange();
     },
-    
+
     onChange() {
       if (!this.isValid()) return;
       this.loading = true;
@@ -180,40 +179,40 @@ function routesControls() {
         u.searchParams.delete('min_count');
       }
       history.pushState({}, '', u);
-      
+
       setTimeout(() => {
         this.loading = false;
       }, 3000);
     },
-    
+
     fetchMaxCount() {
-    if (!this.isValid()) return;
-    
-    const q = new URLSearchParams();
-    q.set('from', this.fromNode);
-    q.set('to', this.toNode);
-    q.set('start', localToUtc(this.start));
-    q.set('end', localToUtc(this.end));
-    q.set('direction', this.direction);
-    
-    fetch('/api/routes_max_count?' + q.toString())
-      .then(res => res.json())
-      .then(data => {
-        this.maxCount = data.max_frequency || 0;
-        this.totalPaths = data.total_paths || 0;
-        this.pathFreqs = data.path_frequencies || [];
-        if (this.minCount > this.maxCount) {
-           this.minCount = this.maxCount;
-        }
-      })
-      .catch(err => console.error('Failed to fetch route stats', err));
-  },
-  
-  get visiblePaths() {
-    if (!this.pathFreqs) return 0;
-    return this.pathFreqs.filter(freq => freq > this.minCount).length;
-  },
-    
+      if (!this.isValid()) return;
+
+      const q = new URLSearchParams();
+      q.set('from', this.fromNode);
+      q.set('to', this.toNode);
+      q.set('start', localToUtc(this.start));
+      q.set('end', localToUtc(this.end));
+      q.set('direction', this.direction);
+
+      fetch('/api/routes_max_count?' + q.toString())
+        .then(res => res.json())
+        .then(data => {
+          this.maxCount = data.max_frequency || 0;
+          this.totalPaths = data.total_paths || 0;
+          this.pathFreqs = data.path_frequencies || [];
+          if (this.minCount > this.maxCount) {
+             this.minCount = this.maxCount;
+          }
+        })
+        .catch(err => console.error('Failed to fetch route stats', err));
+    },
+
+    get visiblePaths() {
+      if (!this.pathFreqs) return 0;
+      return this.pathFreqs.filter(freq => freq > this.minCount).length;
+    },
+
     init() {
       if (this.isValid()) {
          this.fetchMaxCount();
@@ -222,7 +221,7 @@ function routesControls() {
            this.loading = false;
          }, 3000);
       }
-      
+
       if (this.userSetTime) return;
       var self = this;
       function tick() {
@@ -250,6 +249,3 @@ function routesControls() {
 }
 </script>
 {% endblock %}
-
-
-

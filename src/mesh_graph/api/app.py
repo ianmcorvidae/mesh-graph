@@ -22,9 +22,9 @@ from mesh_graph.db import (
 )
 from mesh_graph.graph.builder import (
     build_node_graph,
+    build_routes_graph,
     build_simple_network_graph,
     build_trace_graph,
-    build_routes_graph,
 )
 from mesh_graph.graph.renderer import render
 from mesh_graph.observability import instrument_fastapi, traced_span
@@ -355,7 +355,6 @@ def create_app(
                 span_name="graph.build_node_graph",
             )
 
-
     @app.get("/graph/routes")
     def graph_routes(
         request: Request,
@@ -373,7 +372,7 @@ def create_app(
                 raise HTTPException(status_code=400, detail=f"Unsupported format '{format}'")
             if not from_node or not to_node:
                 raise HTTPException(status_code=400, detail="from and to nodes are required")
-                
+
             try:
                 from_id = parse_node_id(from_node)
             except ValueError:
@@ -382,7 +381,7 @@ def create_app(
                 to_id = parse_node_id(to_node)
             except ValueError:
                 raise HTTPException(status_code=422, detail=f"Invalid to node_id: {to_node!r}")
-                
+
             with traced_span("parse_time_range", warn_ms=50):
                 start_ts, end_ts = _parse_time_range(start, end)
 
@@ -391,7 +390,9 @@ def create_app(
 
             if end_is_past:
                 with traced_span("cache.version_query", warn_ms=10):
-                    max_ts_a = get_max_link_ts_for_node(db, from_id, start_ts=start_ts, end_ts=end_ts)
+                    max_ts_a = get_max_link_ts_for_node(
+                        db, from_id, start_ts=start_ts, end_ts=end_ts
+                    )
                     max_ts_b = get_max_link_ts_for_node(db, to_id, start_ts=start_ts, end_ts=end_ts)
                     max_ts = max(max_ts_a, max_ts_b)
                 ck = cache_key(
