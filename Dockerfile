@@ -20,6 +20,11 @@ RUN pip install .
 RUN mkdir -p /data && chown meshgraph:meshgraph /data
 VOLUME ["/data"]
 
+# Default database location inside the /data volume.
+# Other settings fall back to config.toml (if mounted) or built-in defaults,
+# and can be overridden via environment variables (e.g. MQTT__BROKER).
+ENV DB__PATH="/data/trace-graph.db"
+
 USER meshgraph
 
 ENTRYPOINT ["mesh-graph"]

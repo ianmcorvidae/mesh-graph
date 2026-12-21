@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import sys
 
@@ -67,15 +68,27 @@ def cli() -> None:
     """CLI entry point called by console script."""
     import argparse
 
+    valid_modes = ("ingestion", "api", "both")
+    default_mode = os.environ.get("MESH_GRAPH_MODE") or "both"
+
     parser = argparse.ArgumentParser(description="mesh-graph server")
-    parser.add_argument("--config", default="config.toml", help="Path to config.toml")
+    parser.add_argument(
+        "--config",
+        default="config.toml",
+        help="Path to config.toml (optional; env vars override file values)",
+    )
     parser.add_argument(
         "--mode",
-        choices=["ingestion", "api", "both"],
-        default="both",
-        help="Run mode: 'ingestion' (MQTT data collection only), 'api' (HTTP server only), or 'both' (default)",
+        choices=valid_modes,
+        default=default_mode,
+        help="Run mode: 'ingestion' (MQTT data collection only), 'api' (HTTP server only), or 'both' (default; can also be set via MESH_GRAPH_MODE)",
     )
     args = parser.parse_args()
+    if args.mode not in valid_modes:
+        parser.error(
+            f"invalid MESH_GRAPH_MODE/mode value: {args.mode!r} "
+            f"(choose from {', '.join(valid_modes)})"
+        )
     main(args.config, args.mode)
 
 
