@@ -78,7 +78,7 @@
         let obj = Array.isArray($refs.graphObj) ? $refs.graphObj[0] : $refs.graphObj;
         if (obj && obj.__panZoom) { obj.__panZoom.reset(); }
       " title="Reset Zoom">↺</button>
-      <a :href="graphUrl" target="_blank" rel="noopener" title="Open SVG in new tab">↗</a>
+      <button type="button" @click="window.open(graphUrl, '_blank', 'noopener')" title="Open SVG in new tab">↗</button>
     </div>
 
     <template x-if="isValid()">
