@@ -68,6 +68,229 @@ def _to_pydot(G: nx.Graph, *, layout_prog: str) -> pydot.Dot:
     return pd
 
 
+_SVG_INJECTION = b"""
+  <script>
+    <![CDATA[
+      if (window === window.top) {
+        window.addEventListener('load', function() {
+          var svgEl = document.documentElement;
+          svgEl.style.width = '100vw';
+          svgEl.style.height = '100vh';
+          svgEl.style.margin = '0';
+          svgEl.style.overflow = 'hidden';
+          svgEl.style.touchAction = 'none';
+          if (document.body) document.body.style.margin = '0';
+
+          function createTouchEventsHandler() {
+            var MIN_PINCH_DIST = 20;
+            var listeners = null;
+            return {
+              haltEventListeners: ['touchstart', 'touchend', 'touchmove', 'touchleave', 'touchcancel'],
+              init: function(options) {
+                var el = options.svgElement;
+                var instance = options.instance;
+                var isPanning = false;
+                var lastPanX = 0;
+                var lastPanY = 0;
+                var lastPinchDistance = 0;
+                var lastPinchCenter = null;
+
+                function getDist(t0, t1) {
+                  return Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+                }
+
+                function getCenter(t0, t1) {
+                  var rect = el.getBoundingClientRect();
+                  return {
+                    x: (t0.clientX + t1.clientX) / 2 - rect.left,
+                    y: (t0.clientY + t1.clientY) / 2 - rect.top
+                  };
+                }
+
+                function onTouchStart(e) {
+                  if (e.touches.length === 1) {
+                    isPanning = true;
+                    lastPanX = e.touches[0].clientX;
+                    lastPanY = e.touches[0].clientY;
+                    lastPinchDistance = 0;
+                    lastPinchCenter = null;
+                  } else if (e.touches.length === 2) {
+                    e.preventDefault();
+                    isPanning = false;
+                    var dist = getDist(e.touches[0], e.touches[1]);
+                    if (dist >= MIN_PINCH_DIST) {
+                      lastPinchDistance = dist;
+                      lastPinchCenter = getCenter(e.touches[0], e.touches[1]);
+                    } else {
+                      lastPinchDistance = 0;
+                      lastPinchCenter = null;
+                    }
+                  } else {
+                    e.preventDefault();
+                    isPanning = false;
+                    lastPinchDistance = 0;
+                    lastPinchCenter = null;
+                  }
+                }
+
+                function onTouchMove(e) {
+                  if (e.touches.length === 1) {
+                    e.preventDefault();
+                    if (!isPanning) {
+                      isPanning = true;
+                      lastPanX = e.touches[0].clientX;
+                      lastPanY = e.touches[0].clientY;
+                      return;
+                    }
+                    var dx = e.touches[0].clientX - lastPanX;
+                    var dy = e.touches[0].clientY - lastPanY;
+                    lastPanX = e.touches[0].clientX;
+                    lastPanY = e.touches[0].clientY;
+                    instance.panBy({ x: dx, y: dy });
+                  } else if (e.touches.length === 2) {
+                    e.preventDefault();
+                    var dist = getDist(e.touches[0], e.touches[1]);
+                    var center = getCenter(e.touches[0], e.touches[1]);
+                    if (dist < MIN_PINCH_DIST) return;
+                    if (lastPinchDistance < MIN_PINCH_DIST || !lastPinchCenter) {
+                      lastPinchDistance = dist;
+                      lastPinchCenter = center;
+                      return;
+                    }
+                    var pdx = center.x - lastPinchCenter.x;
+                    var pdy = center.y - lastPinchCenter.y;
+                    if (pdx !== 0 || pdy !== 0) {
+                      instance.panBy({ x: pdx, y: pdy });
+                    }
+                    var scaleDelta = Math.max(0.5, Math.min(2.0, dist / lastPinchDistance));
+                    instance.zoomAtPointBy(scaleDelta, center);
+                    lastPinchDistance = dist;
+                    lastPinchCenter = center;
+                  }
+                }
+
+                function onTouchEndOrCancel(e) {
+                  lastPinchDistance = 0;
+                  lastPinchCenter = null;
+                  if (e.touches.length === 1) {
+                    isPanning = true;
+                    lastPanX = e.touches[0].clientX;
+                    lastPanY = e.touches[0].clientY;
+                  } else {
+                    isPanning = false;
+                  }
+                }
+
+                listeners = {
+                  el: el,
+                  touchstart: onTouchStart,
+                  touchmove: onTouchMove,
+                  touchend: onTouchEndOrCancel,
+                  touchcancel: onTouchEndOrCancel
+                };
+                el.addEventListener('touchstart', onTouchStart, { passive: false });
+                el.addEventListener('touchmove', onTouchMove, { passive: false });
+                el.addEventListener('touchend', onTouchEndOrCancel, { passive: false });
+                el.addEventListener('touchcancel', onTouchEndOrCancel, { passive: false });
+              },
+              destroy: function() {
+                if (!listeners) return;
+                listeners.el.removeEventListener('touchstart', listeners.touchstart);
+                listeners.el.removeEventListener('touchmove', listeners.touchmove);
+                listeners.el.removeEventListener('touchend', listeners.touchend);
+                listeners.el.removeEventListener('touchcancel', listeners.touchcancel);
+                listeners = null;
+              }
+            };
+          }
+
+          var scriptUrl = 'https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js';
+          var script = document.createElementNS('http://www.w3.org/2000/svg', 'script');
+          script.setAttribute('href', scriptUrl);
+          script.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', scriptUrl);
+          script.onload = function() {
+            var pz = svgPanZoom(svgEl, {
+              zoomEnabled: true,
+              mouseWheelZoomEnabled: false,
+              controlIconsEnabled: true,
+              fit: true,
+              center: true,
+              contain: true,
+              minZoom: 0.01,
+              maxZoom: 10,
+              customEventsHandler: createTouchEventsHandler()
+            });
+            window.addEventListener('resize', function() {
+              pz.resize();
+            });
+
+            // Custom wheel handler: works around svg-pan-zoom's uniwheel detection
+            // failing in standalone image/svg+xml documents and hijacks plain scroll,
+            // Ctrl+scroll, and trackpad pinch-to-zoom.
+            window.addEventListener('wheel', function(e) {
+              e.preventDefault();
+              var dy = e.deltaY;
+              if (e.deltaMode === 1) dy *= 16;
+              else if (e.deltaMode === 2) dy *= window.innerHeight;
+              if (!dy) return;
+              var sensitivity = (e.ctrlKey && Math.abs(dy) < 40) ? 0.01 : 0.002;
+              var scaleFactor = Math.max(0.5, Math.min(2.0, Math.exp(-dy * sensitivity)));
+              var rect = svgEl.getBoundingClientRect();
+              pz.zoomAtPointBy(scaleFactor, {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+              });
+            }, { passive: false });
+
+            // Keyboard zoom shortcuts (plain or Ctrl/Cmd)
+            window.addEventListener('keydown', function(e) {
+              if (e.key === '+' || e.key === '=') {
+                e.preventDefault();
+                pz.zoomIn();
+              } else if (e.key === '-' || e.key === '_') {
+                e.preventDefault();
+                pz.zoomOut();
+              } else if (e.key === '0') {
+                e.preventDefault();
+                pz.reset();
+              }
+            });
+
+            // Prevent accidental navigation when dragging over a clickable node
+            var isDragging = false;
+            var startX, startY;
+            svgEl.addEventListener('mousedown', function(e) {
+              isDragging = false;
+              startX = e.clientX;
+              startY = e.clientY;
+            });
+            svgEl.addEventListener('mousemove', function(e) {
+              if (startX !== undefined && startY !== undefined) {
+                if (Math.abs(e.clientX - startX) > 3 || Math.abs(e.clientY - startY) > 3) {
+                  isDragging = true;
+                }
+              }
+            });
+            svgEl.addEventListener('mouseup', function() {
+              startX = undefined;
+              startY = undefined;
+            });
+            svgEl.addEventListener('click', function(e) {
+              if (isDragging) {
+                e.preventDefault();
+                e.stopPropagation();
+                isDragging = false;
+              }
+            }, true);
+          };
+          svgEl.appendChild(script);
+        });
+      }
+    ]]>
+  </script>
+</svg>"""
+
+
 def render(G: nx.Graph, format: str, *, layout_prog: str = "dot") -> bytes:
     fmt = format.lower()
     if fmt not in _SUPPORTED:
@@ -88,4 +311,8 @@ def render(G: nx.Graph, format: str, *, layout_prog: str = "dot") -> bytes:
     ):
         if fmt == "png":
             return pd.create_png(prog=layout_prog)
-        return pd.create_svg(prog=layout_prog)
+        svg_bytes = pd.create_svg(prog=layout_prog)
+        idx = svg_bytes.rfind(b"</svg>")
+        if idx == -1:
+            return svg_bytes
+        return svg_bytes[:idx] + _SVG_INJECTION + svg_bytes[idx + len(b"</svg>") :]

@@ -1,4 +1,5 @@
 import sqlite3
+import xml.etree.ElementTree as ET
 
 import networkx as nx
 import pytest
@@ -118,3 +119,17 @@ def test_to_pydot_community_uses_distinct_colors():
         color = sub.get("color")
         assert color is not None
         assert str(color).startswith("#")
+
+
+def test_svg_output_is_valid_xml_with_standalone_pan_zoom(simple_graph):
+    data = render(simple_graph, "svg")
+    # Must be well-formed XML
+    root = ET.fromstring(data)
+    assert root.tag.endswith("svg")
+    assert b"window === window.top" in data
+    assert b"haltEventListeners" in data
+    assert b"zoomAtPointBy" in data
+    assert b"mouseWheelZoomEnabled: false" in data
+    assert b"addEventListener('wheel'" in data
+    assert b"addEventListener('keydown'" in data
+    assert b"<script xlink:href=" not in data
