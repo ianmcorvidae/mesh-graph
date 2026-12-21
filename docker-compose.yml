@@ -7,9 +7,12 @@ services:
       - "8080:8080"
     volumes:
       - mesh-graph-data:/data
+    env_file:
+      - path: .env
+        required: false
     environment:
-      # Required
-      MQTT__BROKER: mqtt.example.com
+      # Required (set in .env or uncomment below)
+      # MQTT__BROKER: mqtt.example.com
       # MQTT__PORT: 1883
       # MQTT__USERNAME: ""
       # MQTT__PASSWORD: ""
@@ -28,7 +31,7 @@ services:
       # OBSERVABILITY__SERVICE_NAME: "mesh-graph"
       # OBSERVABILITY__ENVIRONMENT: "dev"
       # OBSERVABILITY__EXPORTER: "otlp"
-      # OBSERVABILITY__OTLP_ENDPOINT: "http://localhost:4317"
+      # OBSERVABILITY__OTLP_ENDPOINT: "http://127.0.0.1:4317"
       # OBSERVABILITY__SAMPLE_RATIO: "1.0"
 
       # Run mode: ingestion | api | both

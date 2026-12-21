@@ -86,6 +86,36 @@ def _first(*values):
     return None
 
 
+def _parse_int(value, name: str) -> int:
+    if isinstance(value, bool):
+        raise ConfigError(f"Invalid integer for {name}: {value!r}")
+    try:
+        return int(value)
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"Invalid integer for {name}: {value!r}") from e
+
+
+def _parse_float(value, name: str) -> float:
+    if isinstance(value, bool):
+        raise ConfigError(f"Invalid float for {name}: {value!r}")
+    try:
+        return float(value)
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"Invalid float for {name}: {value!r}") from e
+
+
+def _parse_bool(value, name: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("1", "true", "yes"):
+            return True
+        if lowered in ("0", "false", "no"):
+            return False
+    raise ConfigError(f"Invalid boolean for {name}: {value!r} (expected true/false/1/0/yes/no)")
+
+
 def load_config(path: str | None = "config.toml") -> Config:
     """Load configuration with a layered resolution strategy.
 
@@ -123,38 +153,72 @@ def load_config(path: str | None = "config.toml") -> Config:
         )
     mqtt = MQTTConfig(
         broker=broker,
-        port=int(_first(_env("MQTT__PORT"), mqtt_toml.get("port"), 1883)),
-        username=_first(_env("MQTT__USERNAME"), mqtt_toml.get("username"), ""),
-        password=_first(_env("MQTT__PASSWORD"), mqtt_toml.get("password"), ""),
-        topic=_first(_env("MQTT__TOPIC"), mqtt_toml.get("topic"), "msh/#"),
-        encryption_key=_first(_env("MQTT__ENCRYPTION_KEY"), mqtt_toml.get("encryption_key"), "1PG7OiApB1nwvP+rz05pAQ=="),
+        port=_parse_int(
+            _first(_env("MQTT__PORT"), mqtt_toml.get("port"), MQTTConfig.port),
+            "MQTT__PORT",
+        ),
+        username=_first(_env("MQTT__USERNAME"), mqtt_toml.get("username"), MQTTConfig.username),
+        password=_first(_env("MQTT__PASSWORD"), mqtt_toml.get("password"), MQTTConfig.password),
+        topic=_first(_env("MQTT__TOPIC"), mqtt_toml.get("topic"), MQTTConfig.topic),
+        encryption_key=_first(
+            _env("MQTT__ENCRYPTION_KEY"),
+            mqtt_toml.get("encryption_key"),
+            MQTTConfig.encryption_key,
+        ),
     )
 
     # ------------------------------------------------------------------- api
     api = APIConfig(
-        host=_first(_env("API__HOST"), api_toml.get("host"), "0.0.0.0"),
-        port=int(_first(_env("API__PORT"), api_toml.get("port"), 8080)),
+        host=_first(_env("API__HOST"), api_toml.get("host"), APIConfig.host),
+        port=_parse_int(
+            _first(_env("API__PORT"), api_toml.get("port"), APIConfig.port),
+            "API__PORT",
+        ),
     )
 
     # -------------------------------------------------------------------- db
     db = DBConfig(
-        path=_first(_env("DB__PATH"), db_toml.get("path"), "trace-graph.db"),
+        path=_first(_env("DB__PATH"), db_toml.get("path"), DBConfig.path),
     )
 
     # --------------------------------------------------------- observability
-    _obs_enabled_env = _env("OBSERVABILITY__ENABLED")
-    if _obs_enabled_env is not None:
-        obs_enabled = _obs_enabled_env.lower() in ("1", "true", "yes")
-    else:
-        obs_enabled = obs_toml.get("enabled", False)
-
     observability = ObservabilityConfig(
-        enabled=obs_enabled,
-        service_name=_first(_env("OBSERVABILITY__SERVICE_NAME"), obs_toml.get("service_name"), "mesh-graph"),
-        environment=_first(_env("OBSERVABILITY__ENVIRONMENT"), obs_toml.get("environment"), "dev"),
-        exporter=_first(_env("OBSERVABILITY__EXPORTER"), obs_toml.get("exporter"), "otlp"),
-        otlp_endpoint=_first(_env("OBSERVABILITY__OTLP_ENDPOINT"), obs_toml.get("otlp_endpoint"), "http://127.0.0.1:4317"),
-        sample_ratio=float(_first(_env("OBSERVABILITY__SAMPLE_RATIO"), obs_toml.get("sample_ratio"), 1.0)),
+        enabled=_parse_bool(
+            _first(
+                _env("OBSERVABILITY__ENABLED"),
+                obs_toml.get("enabled"),
+                ObservabilityConfig.enabled,
+            ),
+            "OBSERVABILITY__ENABLED",
+        ),
+        service_name=_first(
+            _env("OBSERVABILITY__SERVICE_NAME"),
+            obs_toml.get("service_name"),
+            ObservabilityConfig.service_name,
+        ),
+        environment=_first(
+            _env("OBSERVABILITY__ENVIRONMENT"),
+            obs_toml.get("environment"),
+            ObservabilityConfig.environment,
+        ),
+        exporter=_first(
+            _env("OBSERVABILITY__EXPORTER"),
+            obs_toml.get("exporter"),
+            ObservabilityConfig.exporter,
+        ),
+        otlp_endpoint=_first(
+            _env("OBSERVABILITY__OTLP_ENDPOINT"),
+            obs_toml.get("otlp_endpoint"),
+            ObservabilityConfig.otlp_endpoint,
+        ),
+        sample_ratio=_parse_float(
+            _first(
+                _env("OBSERVABILITY__SAMPLE_RATIO"),
+                obs_toml.get("sample_ratio"),
+                ObservabilityConfig.sample_ratio,
+            ),
+            "OBSERVABILITY__SAMPLE_RATIO",
+        ),
     )
 
     return Config(mqtt=mqtt, api=api, db=db, observability=observability)

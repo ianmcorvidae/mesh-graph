@@ -63,6 +63,7 @@ config file:
 | `OBSERVABILITY__EXPORTER` | `otlp` |
 | `OBSERVABILITY__OTLP_ENDPOINT` | `http://127.0.0.1:4317` |
 | `OBSERVABILITY__SAMPLE_RATIO` | `1.0` |
+| `MESH_GRAPH_MODE` | `both` (`ingestion`, `api`, or `both`) |
 
 You can also mix: use a config.toml for base settings and inject secrets via
 env vars (e.g. `MQTT__PASSWORD`).
