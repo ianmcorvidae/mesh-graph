@@ -211,6 +211,7 @@ _SVG_INJECTION = b"""
           script.onload = function() {
             var pz = svgPanZoom(svgEl, {
               zoomEnabled: true,
+              mouseWheelZoomEnabled: false,
               controlIconsEnabled: true,
               fit: true,
               center: true,
@@ -222,10 +223,65 @@ _SVG_INJECTION = b"""
             window.addEventListener('resize', function() {
               pz.resize();
             });
-            var preventScroll = function(e) { e.preventDefault(); };
-            svgEl.addEventListener('wheel', preventScroll, { passive: false });
-            svgEl.addEventListener('mousewheel', preventScroll, { passive: false });
-            svgEl.addEventListener('DOMMouseScroll', preventScroll, { passive: false });
+
+            // Custom wheel handler: works around svg-pan-zoom's uniwheel detection
+            // failing in standalone image/svg+xml documents and hijacks plain scroll,
+            // Ctrl+scroll, and trackpad pinch-to-zoom.
+            window.addEventListener('wheel', function(e) {
+              e.preventDefault();
+              var dy = e.deltaY;
+              if (e.deltaMode === 1) dy *= 16;
+              else if (e.deltaMode === 2) dy *= window.innerHeight;
+              if (!dy) return;
+              var sensitivity = (e.ctrlKey && Math.abs(dy) < 40) ? 0.01 : 0.002;
+              var scaleFactor = Math.max(0.5, Math.min(2.0, Math.exp(-dy * sensitivity)));
+              var rect = svgEl.getBoundingClientRect();
+              pz.zoomAtPointBy(scaleFactor, {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+              });
+            }, { passive: false });
+
+            // Keyboard zoom shortcuts (plain or Ctrl/Cmd)
+            window.addEventListener('keydown', function(e) {
+              if (e.key === '+' || e.key === '=') {
+                e.preventDefault();
+                pz.zoomIn();
+              } else if (e.key === '-' || e.key === '_') {
+                e.preventDefault();
+                pz.zoomOut();
+              } else if (e.key === '0') {
+                e.preventDefault();
+                pz.reset();
+              }
+            });
+
+            // Prevent accidental navigation when dragging over a clickable node
+            var isDragging = false;
+            var startX, startY;
+            svgEl.addEventListener('mousedown', function(e) {
+              isDragging = false;
+              startX = e.clientX;
+              startY = e.clientY;
+            });
+            svgEl.addEventListener('mousemove', function(e) {
+              if (startX !== undefined && startY !== undefined) {
+                if (Math.abs(e.clientX - startX) > 3 || Math.abs(e.clientY - startY) > 3) {
+                  isDragging = true;
+                }
+              }
+            });
+            svgEl.addEventListener('mouseup', function() {
+              startX = undefined;
+              startY = undefined;
+            });
+            svgEl.addEventListener('click', function(e) {
+              if (isDragging) {
+                e.preventDefault();
+                e.stopPropagation();
+                isDragging = false;
+              }
+            }, true);
           };
           svgEl.appendChild(script);
         });

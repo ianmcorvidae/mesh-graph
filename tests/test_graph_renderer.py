@@ -129,4 +129,7 @@ def test_svg_output_is_valid_xml_with_standalone_pan_zoom(simple_graph):
     assert b"window === window.top" in data
     assert b"haltEventListeners" in data
     assert b"zoomAtPointBy" in data
+    assert b"mouseWheelZoomEnabled: false" in data
+    assert b"addEventListener('wheel'" in data
+    assert b"addEventListener('keydown'" in data
     assert b"<script xlink:href=" not in data
