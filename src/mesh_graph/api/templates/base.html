@@ -53,6 +53,130 @@ function localToUtc(str) {
 document.addEventListener('DOMContentLoaded', formatTimestamps);
 document.addEventListener('htmx:afterSwap', formatTimestamps);
 
+function createTouchEventsHandler() {
+  var MIN_PINCH_DIST = 20;
+  var listeners = null;
+  return {
+    haltEventListeners: ['touchstart', 'touchend', 'touchmove', 'touchleave', 'touchcancel'],
+    init: function(options) {
+      var svgEl = options.svgElement;
+      var instance = options.instance;
+      var isPanning = false;
+      var lastPanX = 0;
+      var lastPanY = 0;
+      var lastPinchDistance = 0;
+      var lastPinchCenter = null;
+
+      function getDist(t0, t1) {
+        return Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+      }
+
+      function getCenter(t0, t1) {
+        var rect = svgEl.getBoundingClientRect();
+        return {
+          x: (t0.clientX + t1.clientX) / 2 - rect.left,
+          y: (t0.clientY + t1.clientY) / 2 - rect.top
+        };
+      }
+
+      function onTouchStart(e) {
+        if (e.touches.length === 1) {
+          // Do not preventDefault on 1-finger touchstart so tapping clickable nodes still navigates
+          isPanning = true;
+          lastPanX = e.touches[0].clientX;
+          lastPanY = e.touches[0].clientY;
+          lastPinchDistance = 0;
+          lastPinchCenter = null;
+        } else if (e.touches.length === 2) {
+          e.preventDefault();
+          isPanning = false;
+          var dist = getDist(e.touches[0], e.touches[1]);
+          if (dist >= MIN_PINCH_DIST) {
+            lastPinchDistance = dist;
+            lastPinchCenter = getCenter(e.touches[0], e.touches[1]);
+          } else {
+            lastPinchDistance = 0;
+            lastPinchCenter = null;
+          }
+        } else {
+          e.preventDefault();
+          isPanning = false;
+          lastPinchDistance = 0;
+          lastPinchCenter = null;
+        }
+      }
+
+      function onTouchMove(e) {
+        if (e.touches.length === 1) {
+          e.preventDefault();
+          if (!isPanning) {
+            isPanning = true;
+            lastPanX = e.touches[0].clientX;
+            lastPanY = e.touches[0].clientY;
+            return;
+          }
+          var dx = e.touches[0].clientX - lastPanX;
+          var dy = e.touches[0].clientY - lastPanY;
+          lastPanX = e.touches[0].clientX;
+          lastPanY = e.touches[0].clientY;
+          instance.panBy({ x: dx, y: dy });
+        } else if (e.touches.length === 2) {
+          e.preventDefault();
+          var dist = getDist(e.touches[0], e.touches[1]);
+          var center = getCenter(e.touches[0], e.touches[1]);
+          if (dist < MIN_PINCH_DIST) return;
+          if (lastPinchDistance < MIN_PINCH_DIST || !lastPinchCenter) {
+            lastPinchDistance = dist;
+            lastPinchCenter = center;
+            return;
+          }
+          var pdx = center.x - lastPinchCenter.x;
+          var pdy = center.y - lastPinchCenter.y;
+          if (pdx !== 0 || pdy !== 0) {
+            instance.panBy({ x: pdx, y: pdy });
+          }
+          var scaleDelta = Math.max(0.5, Math.min(2.0, dist / lastPinchDistance));
+          instance.zoomAtPointBy(scaleDelta, center);
+          lastPinchDistance = dist;
+          lastPinchCenter = center;
+        }
+      }
+
+      function onTouchEndOrCancel(e) {
+        lastPinchDistance = 0;
+        lastPinchCenter = null;
+        if (e.touches.length === 1) {
+          isPanning = true;
+          lastPanX = e.touches[0].clientX;
+          lastPanY = e.touches[0].clientY;
+        } else {
+          isPanning = false;
+        }
+      }
+
+      listeners = {
+        svgEl: svgEl,
+        touchstart: onTouchStart,
+        touchmove: onTouchMove,
+        touchend: onTouchEndOrCancel,
+        touchcancel: onTouchEndOrCancel
+      };
+      svgEl.addEventListener('touchstart', onTouchStart, { passive: false });
+      svgEl.addEventListener('touchmove', onTouchMove, { passive: false });
+      svgEl.addEventListener('touchend', onTouchEndOrCancel, { passive: false });
+      svgEl.addEventListener('touchcancel', onTouchEndOrCancel, { passive: false });
+    },
+    destroy: function() {
+      if (!listeners) return;
+      listeners.svgEl.removeEventListener('touchstart', listeners.touchstart);
+      listeners.svgEl.removeEventListener('touchmove', listeners.touchmove);
+      listeners.svgEl.removeEventListener('touchend', listeners.touchend);
+      listeners.svgEl.removeEventListener('touchcancel', listeners.touchcancel);
+      listeners = null;
+    }
+  };
+}
+
 function initPanZoom(objEl) {
   if (objEl.__panZoom) {
     objEl.__panZoom.destroy();
@@ -61,95 +185,51 @@ function initPanZoom(objEl) {
   // Wait a bit longer to ensure Alpine has removed display: none
   setTimeout(function() {
     try {
-      if (objEl.style.display === 'none') return;
+      if (objEl.offsetParent === null) return;
       var svgDoc = objEl.contentDocument || objEl.getSVGDocument();
       if (svgDoc) {
         var svgEl = svgDoc.documentElement;
         if (svgEl && svgEl.tagName.toLowerCase() === 'svg') {
           svgEl.style.touchAction = 'none';
         }
-        
-        // Explicitly prevent default wheel behavior inside the object document
-        // to stop the parent window from scrolling, overriding any passive defaults.
-        var preventScroll = function(e) { e.preventDefault(); };
-        svgDoc.addEventListener('wheel', preventScroll, { passive: false });
-        svgDoc.addEventListener('mousewheel', preventScroll, { passive: false });
-        svgDoc.addEventListener('DOMMouseScroll', preventScroll, { passive: false });
-        
-        // Prevent accidental navigation when clicking and dragging a node
-        var isDragging = false;
-        var startX, startY;
-        svgDoc.addEventListener('mousedown', function(e) {
-          isDragging = false;
-          startX = e.clientX;
-          startY = e.clientY;
-        });
-        svgDoc.addEventListener('mousemove', function(e) {
-          if (startX !== undefined && startY !== undefined) {
-            if (Math.abs(e.clientX - startX) > 3 || Math.abs(e.clientY - startY) > 3) {
-              isDragging = true;
-            }
-          }
-        });
-        svgDoc.addEventListener('mouseup', function(e) {
-          startX = undefined;
-          startY = undefined;
-        });
-        svgDoc.addEventListener('click', function(e) {
-          if (isDragging) {
-            e.preventDefault();
-            e.stopPropagation();
+
+        if (!svgDoc.__panZoomListenersAttached) {
+          svgDoc.__panZoomListenersAttached = true;
+
+          // Explicitly prevent default wheel behavior inside the object document
+          // to stop the parent window from scrolling, overriding any passive defaults.
+          var preventScroll = function(e) { e.preventDefault(); };
+          svgDoc.addEventListener('wheel', preventScroll, { passive: false });
+          svgDoc.addEventListener('mousewheel', preventScroll, { passive: false });
+          svgDoc.addEventListener('DOMMouseScroll', preventScroll, { passive: false });
+
+          // Prevent accidental navigation when clicking and dragging a node
+          var isDragging = false;
+          var startX, startY;
+          svgDoc.addEventListener('mousedown', function(e) {
             isDragging = false;
-          }
-        }, true);
-        
-        // Native touch support for panning and pinch-to-zoom
-        var initialScale = 1;
-        var initialPinchDistance = 0;
-        var lastPanX = 0;
-        var lastPanY = 0;
-        svgDoc.addEventListener('touchstart', function(e) {
-          if (e.touches.length === 1) {
-            lastPanX = e.touches[0].clientX;
-            lastPanY = e.touches[0].clientY;
-          } else if (e.touches.length === 2) {
-            e.preventDefault();
-            var dx = e.touches[0].clientX - e.touches[1].clientX;
-            var dy = e.touches[0].clientY - e.touches[1].clientY;
-            initialPinchDistance = Math.sqrt(dx*dx + dy*dy);
-            // Protect against touch ghosting where fingers report too close and cause massive zoom jumps
-            if (initialPinchDistance < 10) initialPinchDistance = 10;
-            if (objEl.__panZoom) initialScale = objEl.__panZoom.getZoom();
-          }
-        }, { passive: false });
-        svgDoc.addEventListener('touchmove', function(e) {
-          if (e.touches.length === 1 && objEl.__panZoom) {
-            e.preventDefault();
-            var dx = e.touches[0].clientX - lastPanX;
-            var dy = e.touches[0].clientY - lastPanY;
-            lastPanX = e.touches[0].clientX;
-            lastPanY = e.touches[0].clientY;
-            objEl.__panZoom.panBy({x: dx, y: dy});
-          } else if (e.touches.length === 2 && initialPinchDistance > 0 && objEl.__panZoom) {
-            e.preventDefault();
-            var dx = e.touches[0].clientX - e.touches[1].clientX;
-            var dy = e.touches[0].clientY - e.touches[1].clientY;
-            var dist = Math.sqrt(dx*dx + dy*dy);
-            var centerX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
-            var centerY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-            // Standard pinch zoom: wider = zoom in
-            objEl.__panZoom.zoomAtPoint(initialScale * (dist / initialPinchDistance), {x: centerX, y: centerY});
-          }
-        }, { passive: false });
-        svgDoc.addEventListener('touchend', function(e) {
-          if (e.touches.length < 2) {
-            initialPinchDistance = 0;
-          }
-          if (e.touches.length === 1) {
-            lastPanX = e.touches[0].clientX;
-            lastPanY = e.touches[0].clientY;
-          }
-        }, { passive: false });
+            startX = e.clientX;
+            startY = e.clientY;
+          });
+          svgDoc.addEventListener('mousemove', function(e) {
+            if (startX !== undefined && startY !== undefined) {
+              if (Math.abs(e.clientX - startX) > 3 || Math.abs(e.clientY - startY) > 3) {
+                isDragging = true;
+              }
+            }
+          });
+          svgDoc.addEventListener('mouseup', function() {
+            startX = undefined;
+            startY = undefined;
+          });
+          svgDoc.addEventListener('click', function(e) {
+            if (isDragging) {
+              e.preventDefault();
+              e.stopPropagation();
+              isDragging = false;
+            }
+          }, true);
+        }
       }
       objEl.__panZoom = svgPanZoom(objEl, {
         zoomEnabled: true,
@@ -159,7 +239,8 @@ function initPanZoom(objEl) {
         center: true,
         zoomScaleSensitivity: 0.1,
         minZoom: 0.01,
-        maxZoom: 10
+        maxZoom: 10,
+        customEventsHandler: createTouchEventsHandler()
       });
     } catch (e) {
       console.error("Failed to init pan-zoom:", e);

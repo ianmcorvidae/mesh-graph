@@ -69,87 +69,171 @@ def _to_pydot(G: nx.Graph, *, layout_prog: str) -> pydot.Dot:
 
 
 _SVG_INJECTION = b"""
-  <script xlink:href="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js" />
   <script>
     <![CDATA[
       if (window === window.top) {
         window.addEventListener('load', function() {
           var svgEl = document.documentElement;
-          // Force the standalone SVG to act as a fullscreen viewport
           svgEl.style.width = '100vw';
           svgEl.style.height = '100vh';
           svgEl.style.margin = '0';
           svgEl.style.overflow = 'hidden';
           svgEl.style.touchAction = 'none';
           if (document.body) document.body.style.margin = '0';
-          
-          var pz = svgPanZoom(svgEl, {
-            zoomEnabled: true,
-            controlIconsEnabled: true,
-            fit: true,
-            center: true,
-            contain: true,
-            minZoom: 0.01,
-            maxZoom: 10
-          });
-          
-          var initialScale = 1;
-          var initialPinchDistance = 0;
-          var lastPanX = 0;
-          var lastPanY = 0;
-          
-          svgEl.addEventListener('touchstart', function(e) {
-            if (e.touches.length === 1) {
-              lastPanX = e.touches[0].clientX;
-              lastPanY = e.touches[0].clientY;
-            } else if (e.touches.length === 2) {
-              e.preventDefault();
-              var dx = e.touches[0].clientX - e.touches[1].clientX;
-              var dy = e.touches[0].clientY - e.touches[1].clientY;
-              initialPinchDistance = Math.sqrt(dx*dx + dy*dy);
-              if (initialPinchDistance < 10) initialPinchDistance = 10;
-              initialScale = pz.getZoom();
-            }
-          }, { passive: false });
-          
-          svgEl.addEventListener('touchmove', function(e) {
-            if (e.touches.length === 1) {
-              e.preventDefault();
-              var dx = e.touches[0].clientX - lastPanX;
-              var dy = e.touches[0].clientY - lastPanY;
-              lastPanX = e.touches[0].clientX;
-              lastPanY = e.touches[0].clientY;
-              pz.panBy({x: dx, y: dy});
-            } else if (e.touches.length === 2 && initialPinchDistance > 0) {
-              e.preventDefault();
-              var dx = e.touches[0].clientX - e.touches[1].clientX;
-              var dy = e.touches[0].clientY - e.touches[1].clientY;
-              var dist = Math.sqrt(dx*dx + dy*dy);
-              var centerX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
-              var centerY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-              pz.zoomAtPoint(initialScale * (dist / initialPinchDistance), {x: centerX, y: centerY});
-            }
-          }, { passive: false });
-          
-          svgEl.addEventListener('touchend', function(e) {
-            if (e.touches.length < 2) {
-              initialPinchDistance = 0;
-            }
-            if (e.touches.length === 1) {
-              lastPanX = e.touches[0].clientX;
-              lastPanY = e.touches[0].clientY;
-            }
-          }, { passive: false });
-          
-          var preventScroll = function(e) { e.preventDefault(); };
-          svgEl.addEventListener('wheel', preventScroll, { passive: false });
-          svgEl.addEventListener('mousewheel', preventScroll, { passive: false });
-          svgEl.addEventListener('DOMMouseScroll', preventScroll, { passive: false });
+
+          function createTouchEventsHandler() {
+            var MIN_PINCH_DIST = 20;
+            var listeners = null;
+            return {
+              haltEventListeners: ['touchstart', 'touchend', 'touchmove', 'touchleave', 'touchcancel'],
+              init: function(options) {
+                var el = options.svgElement;
+                var instance = options.instance;
+                var isPanning = false;
+                var lastPanX = 0;
+                var lastPanY = 0;
+                var lastPinchDistance = 0;
+                var lastPinchCenter = null;
+
+                function getDist(t0, t1) {
+                  return Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+                }
+
+                function getCenter(t0, t1) {
+                  var rect = el.getBoundingClientRect();
+                  return {
+                    x: (t0.clientX + t1.clientX) / 2 - rect.left,
+                    y: (t0.clientY + t1.clientY) / 2 - rect.top
+                  };
+                }
+
+                function onTouchStart(e) {
+                  if (e.touches.length === 1) {
+                    isPanning = true;
+                    lastPanX = e.touches[0].clientX;
+                    lastPanY = e.touches[0].clientY;
+                    lastPinchDistance = 0;
+                    lastPinchCenter = null;
+                  } else if (e.touches.length === 2) {
+                    e.preventDefault();
+                    isPanning = false;
+                    var dist = getDist(e.touches[0], e.touches[1]);
+                    if (dist >= MIN_PINCH_DIST) {
+                      lastPinchDistance = dist;
+                      lastPinchCenter = getCenter(e.touches[0], e.touches[1]);
+                    } else {
+                      lastPinchDistance = 0;
+                      lastPinchCenter = null;
+                    }
+                  } else {
+                    e.preventDefault();
+                    isPanning = false;
+                    lastPinchDistance = 0;
+                    lastPinchCenter = null;
+                  }
+                }
+
+                function onTouchMove(e) {
+                  if (e.touches.length === 1) {
+                    e.preventDefault();
+                    if (!isPanning) {
+                      isPanning = true;
+                      lastPanX = e.touches[0].clientX;
+                      lastPanY = e.touches[0].clientY;
+                      return;
+                    }
+                    var dx = e.touches[0].clientX - lastPanX;
+                    var dy = e.touches[0].clientY - lastPanY;
+                    lastPanX = e.touches[0].clientX;
+                    lastPanY = e.touches[0].clientY;
+                    instance.panBy({ x: dx, y: dy });
+                  } else if (e.touches.length === 2) {
+                    e.preventDefault();
+                    var dist = getDist(e.touches[0], e.touches[1]);
+                    var center = getCenter(e.touches[0], e.touches[1]);
+                    if (dist < MIN_PINCH_DIST) return;
+                    if (lastPinchDistance < MIN_PINCH_DIST || !lastPinchCenter) {
+                      lastPinchDistance = dist;
+                      lastPinchCenter = center;
+                      return;
+                    }
+                    var pdx = center.x - lastPinchCenter.x;
+                    var pdy = center.y - lastPinchCenter.y;
+                    if (pdx !== 0 || pdy !== 0) {
+                      instance.panBy({ x: pdx, y: pdy });
+                    }
+                    var scaleDelta = Math.max(0.5, Math.min(2.0, dist / lastPinchDistance));
+                    instance.zoomAtPointBy(scaleDelta, center);
+                    lastPinchDistance = dist;
+                    lastPinchCenter = center;
+                  }
+                }
+
+                function onTouchEndOrCancel(e) {
+                  lastPinchDistance = 0;
+                  lastPinchCenter = null;
+                  if (e.touches.length === 1) {
+                    isPanning = true;
+                    lastPanX = e.touches[0].clientX;
+                    lastPanY = e.touches[0].clientY;
+                  } else {
+                    isPanning = false;
+                  }
+                }
+
+                listeners = {
+                  el: el,
+                  touchstart: onTouchStart,
+                  touchmove: onTouchMove,
+                  touchend: onTouchEndOrCancel,
+                  touchcancel: onTouchEndOrCancel
+                };
+                el.addEventListener('touchstart', onTouchStart, { passive: false });
+                el.addEventListener('touchmove', onTouchMove, { passive: false });
+                el.addEventListener('touchend', onTouchEndOrCancel, { passive: false });
+                el.addEventListener('touchcancel', onTouchEndOrCancel, { passive: false });
+              },
+              destroy: function() {
+                if (!listeners) return;
+                listeners.el.removeEventListener('touchstart', listeners.touchstart);
+                listeners.el.removeEventListener('touchmove', listeners.touchmove);
+                listeners.el.removeEventListener('touchend', listeners.touchend);
+                listeners.el.removeEventListener('touchcancel', listeners.touchcancel);
+                listeners = null;
+              }
+            };
+          }
+
+          var scriptUrl = 'https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js';
+          var script = document.createElementNS('http://www.w3.org/2000/svg', 'script');
+          script.setAttribute('href', scriptUrl);
+          script.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', scriptUrl);
+          script.onload = function() {
+            var pz = svgPanZoom(svgEl, {
+              zoomEnabled: true,
+              controlIconsEnabled: true,
+              fit: true,
+              center: true,
+              contain: true,
+              minZoom: 0.01,
+              maxZoom: 10,
+              customEventsHandler: createTouchEventsHandler()
+            });
+            window.addEventListener('resize', function() {
+              pz.resize();
+            });
+            var preventScroll = function(e) { e.preventDefault(); };
+            svgEl.addEventListener('wheel', preventScroll, { passive: false });
+            svgEl.addEventListener('mousewheel', preventScroll, { passive: false });
+            svgEl.addEventListener('DOMMouseScroll', preventScroll, { passive: false });
+          };
+          svgEl.appendChild(script);
         });
       }
     ]]>
   </script>
 </svg>"""
+
 
 def render(G: nx.Graph, format: str, *, layout_prog: str = "dot") -> bytes:
     fmt = format.lower()
@@ -172,4 +256,7 @@ def render(G: nx.Graph, format: str, *, layout_prog: str = "dot") -> bytes:
         if fmt == "png":
             return pd.create_png(prog=layout_prog)
         svg_bytes = pd.create_svg(prog=layout_prog)
-        return svg_bytes.replace(b"</svg>", _SVG_INJECTION)
+        idx = svg_bytes.rfind(b"</svg>")
+        if idx == -1:
+            return svg_bytes
+        return svg_bytes[:idx] + _SVG_INJECTION + svg_bytes[idx + len(b"</svg>") :]

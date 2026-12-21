@@ -34,7 +34,7 @@
     <div class="zoom-controls" x-show="!loading" x-cloak>
       <button type="button" @click="$refs.graphObj.__panZoom && $refs.graphObj.__panZoom.zoomIn()" title="Zoom In">+</button>
       <button type="button" @click="$refs.graphObj.__panZoom && $refs.graphObj.__panZoom.zoomOut()" title="Zoom Out">-</button>
-      <button type="button" @click="$refs.graphObj.__panZoom && $refs.graphObj.__panZoom.resetZoom(); $refs.graphObj.__panZoom && $refs.graphObj.__panZoom.center()" title="Reset Zoom">↺</button>
+      <button type="button" @click="$refs.graphObj.__panZoom && $refs.graphObj.__panZoom.reset()" title="Reset Zoom">↺</button>
     </div>
     <object x-ref="graphObj" :data="graphUrl" type="image/svg+xml"
             @load="loading = false; initPanZoom($el)" @error="loading = false"
@@ -163,6 +163,17 @@ function traceControls() {
       }
       if (mode === 'graph') {
         this.loading = false;
+        this.$nextTick(() => {
+          var obj = this.$refs.graphObj;
+          if (!obj) return;
+          if (obj.__panZoom) {
+            obj.__panZoom.resize();
+            obj.__panZoom.fit();
+            obj.__panZoom.center();
+          } else {
+            initPanZoom(obj);
+          }
+        });
       }
     },
     onChange() {
