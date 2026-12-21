@@ -5,26 +5,11 @@
   <div class="detail-header">
     <h1>Traceroute {{ trace_id }}</h1>
     {% if trace_info %}
+    {% from "partials/trace_macros.html" import node_display_name %}
     <span class="meta">
-      <a href="/nodes/!{{ '%08x' % trace_info.from_id }}" class="node-id">
-        {% if trace_info.from_long_name %}
-          {{ trace_info.from_long_name }}{% if trace_info.from_short_name %} ({{ trace_info.from_short_name }}){% endif %}
-        {% elif trace_info.from_short_name %}
-          {{ trace_info.from_short_name }}
-        {% else %}
-          !{{ '%08x' % trace_info.from_id }}
-        {% endif %}
-      </a>
-      → 
-      <a href="/nodes/!{{ '%08x' % trace_info.to_id }}" class="node-id">
-        {% if trace_info.to_long_name %}
-          {{ trace_info.to_long_name }}{% if trace_info.to_short_name %} ({{ trace_info.to_short_name }}){% endif %}
-        {% elif trace_info.to_short_name %}
-          {{ trace_info.to_short_name }}
-        {% else %}
-          !{{ '%08x' % trace_info.to_id }}
-        {% endif %}
-      </a>
+      <a href="/nodes/!{{ '%08x' % trace_info.from_id }}" class="node-id">{{ node_display_name(trace_info.from_id, trace_info.from_long_name, trace_info.from_short_name) }}</a>
+      →
+      <a href="/nodes/!{{ '%08x' % trace_info.to_id }}" class="node-id">{{ node_display_name(trace_info.to_id, trace_info.to_long_name, trace_info.to_short_name) }}</a>
     </span>
     <span class="meta">First seen: <time class="ts-utc" datetime="{{ trace_info.first_seen_ts | format_ts }}">{{ trace_info.first_seen_ts | format_ts }}</time></span>
     {% endif %}

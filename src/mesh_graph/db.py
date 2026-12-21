@@ -390,6 +390,36 @@ def get_nodes(
     return rows, next_cursor
 
 
+def _node_search_clause(search: str, id_col: str, alias: str) -> tuple[str, list]:
+    """Build a SQL predicate matching a node by ID (hex/decimal) or name."""
+    s = search.strip()
+    like = f"%{s}%"
+    if s.startswith("!") or s.lower().startswith("0x"):
+        try:
+            node_num = parse_node_id(s)
+            return f"({id_col} = ? OR {alias}.long_name LIKE ? OR {alias}.short_name LIKE ?)", [
+                node_num,
+                like,
+                like,
+            ]
+        except ValueError:
+            return f"({alias}.long_name LIKE ? OR {alias}.short_name LIKE ?)", [like, like]
+    if s.isdigit():
+        return (
+            f"({id_col} IN (?, ?) OR {alias}.long_name LIKE ? OR {alias}.short_name LIKE ?)",
+            [int(s, 10), int(s, 16), like, like],
+        )
+    try:
+        node_num = int(s, 16)
+        return f"({id_col} = ? OR {alias}.long_name LIKE ? OR {alias}.short_name LIKE ?)", [
+            node_num,
+            like,
+            like,
+        ]
+    except ValueError:
+        return f"({alias}.long_name LIKE ? OR {alias}.short_name LIKE ?)", [like, like]
+
+
 def get_traceroutes(
     conn: sqlite3.Connection,
     cursor: Optional[int] = None,
@@ -413,25 +443,15 @@ def get_traceroutes(
         "LEFT JOIN nodes nt ON t.to_id = nt.nodenum "
         "WHERE t.first_seen_ts <= ?"
     )
-    if from_search:
-        search_clean = from_search.strip().lstrip("!").lower().replace("0x", "")
-        try:
-            node_num = int(search_clean, 16)
-            query += " AND (t.from_id = ? OR nf.long_name LIKE ? OR nf.short_name LIKE ?)"
-            params.extend([node_num, f"%{from_search}%", f"%{from_search}%"])
-        except ValueError:
-            query += " AND (nf.long_name LIKE ? OR nf.short_name LIKE ?)"
-            params.extend([f"%{from_search}%", f"%{from_search}%"])
+    if from_search and from_search.strip():
+        clause, clause_params = _node_search_clause(from_search, "t.from_id", "nf")
+        query += f" AND {clause}"
+        params.extend(clause_params)
 
-    if to_search:
-        search_clean = to_search.strip().lstrip("!").lower().replace("0x", "")
-        try:
-            node_num = int(search_clean, 16)
-            query += " AND (t.to_id = ? OR nt.long_name LIKE ? OR nt.short_name LIKE ?)"
-            params.extend([node_num, f"%{to_search}%", f"%{to_search}%"])
-        except ValueError:
-            query += " AND (nt.long_name LIKE ? OR nt.short_name LIKE ?)"
-            params.extend([f"%{to_search}%", f"%{to_search}%"])
+    if to_search and to_search.strip():
+        clause, clause_params = _node_search_clause(to_search, "t.to_id", "nt")
+        query += f" AND {clause}"
+        params.extend(clause_params)
 
     query += " ORDER BY t.first_seen_ts DESC, t.trace_id DESC, t.from_id DESC, t.to_id DESC LIMIT ?"
     params.append(limit + 1)

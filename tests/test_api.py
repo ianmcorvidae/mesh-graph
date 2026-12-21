@@ -895,6 +895,156 @@ def test_traceroutes_string_search_returns_200(client, db):
     assert resp.json() == []
 
 
+def test_traceroutes_search_by_name_decimal_hex_and_whitespace(client, db):
+    from mesh_graph.db import upsert_node
+
+    upsert_node(db, nodenum=NODE_A, long_name="Alpha Peak", short_name="ALPK")
+    upsert_node(db, nodenum=NODE_B, long_name="Bravo & Hill", short_name="BRVH")
+    insert_link(
+        db,
+        trace_id=5100,
+        from_id=NODE_A,
+        to_id=NODE_B,
+        link_start=NODE_A,
+        link_end=NODE_B,
+        first_seen_ts=NOW,
+        ts=NOW,
+    )
+    # Long name
+    assert [t["trace_id"] for t in client.get("/api/traceroutes?from=Alpha").json()] == [5100]
+    # Short name
+    assert [t["trace_id"] for t in client.get("/api/traceroutes?to=BRVH").json()] == [5100]
+    # Decimal node ID
+    assert [t["trace_id"] for t in client.get(f"/api/traceroutes?from={NODE_A}").json()] == [5100]
+    # !hex node ID
+    assert [t["trace_id"] for t in client.get(f"/api/traceroutes?to=!{NODE_B:08x}").json()] == [
+        5100
+    ]
+    # Whitespace-only query ignored
+    assert [t["trace_id"] for t in client.get("/api/traceroutes?from=%20%20%20").json()] == [5100]
+
+
+def test_traceroutes_delivery_status_flags(client, db):
+    node_c = 0xCCCC0003
+    # 1. Did not reach destination
+    insert_link(
+        db,
+        trace_id=6001,
+        from_id=NODE_A,
+        to_id=NODE_B,
+        link_start=NODE_A,
+        link_end=node_c,
+        is_reply=0,
+        first_seen_ts=NOW,
+        ts=NOW,
+    )
+    # 2. Reached destination, no reply
+    insert_link(
+        db,
+        trace_id=6002,
+        from_id=NODE_A,
+        to_id=NODE_B,
+        link_start=NODE_A,
+        link_end=NODE_B,
+        is_reply=0,
+        first_seen_ts=NOW - 1,
+        ts=NOW - 1,
+    )
+    # 3. Reached destination, reply heard, reply lost
+    insert_link(
+        db,
+        trace_id=6003,
+        from_id=NODE_A,
+        to_id=NODE_B,
+        link_start=NODE_A,
+        link_end=NODE_B,
+        is_reply=0,
+        first_seen_ts=NOW - 2,
+        ts=NOW - 2,
+    )
+    insert_link(
+        db,
+        trace_id=6003,
+        from_id=NODE_A,
+        to_id=NODE_B,
+        link_start=NODE_B,
+        link_end=node_c,
+        is_reply=1,
+        first_seen_ts=NOW - 2,
+        ts=NOW - 2,
+    )
+    # 4. Out and back
+    insert_link(
+        db,
+        trace_id=6004,
+        from_id=NODE_A,
+        to_id=NODE_B,
+        link_start=NODE_A,
+        link_end=NODE_B,
+        is_reply=0,
+        first_seen_ts=NOW - 3,
+        ts=NOW - 3,
+    )
+    insert_link(
+        db,
+        trace_id=6004,
+        from_id=NODE_A,
+        to_id=NODE_B,
+        link_start=NODE_B,
+        link_end=NODE_A,
+        is_reply=1,
+        first_seen_ts=NOW - 3,
+        ts=NOW - 3,
+    )
+    by_id = {t["trace_id"]: t for t in client.get("/api/traceroutes").json()}
+    assert (
+        by_id[6001]["reached_dest"],
+        by_id[6001]["reply_heard"],
+        by_id[6001]["reached_origin"],
+    ) == (False, False, False)
+    assert (
+        by_id[6002]["reached_dest"],
+        by_id[6002]["reply_heard"],
+        by_id[6002]["reached_origin"],
+    ) == (True, False, False)
+    assert (
+        by_id[6003]["reached_dest"],
+        by_id[6003]["reply_heard"],
+        by_id[6003]["reached_origin"],
+    ) == (True, True, False)
+    assert (
+        by_id[6004]["reached_dest"],
+        by_id[6004]["reply_heard"],
+        by_id[6004]["reached_origin"],
+    ) == (True, True, True)
+
+
+def test_traceroutes_partial_pagination_urlencodes_search(client, db):
+    from urllib.parse import quote
+
+    from mesh_graph.db import upsert_node
+
+    upsert_node(db, nodenum=NODE_A, long_name="Ridge & Peak", short_name="R&P")
+    upsert_node(db, nodenum=NODE_B, long_name="Base Camp", short_name="BASE")
+    for i in range(2):
+        insert_link(
+            db,
+            trace_id=7000 + i,
+            from_id=NODE_A,
+            to_id=NODE_B,
+            link_start=NODE_A,
+            link_end=NODE_B,
+            first_seen_ts=NOW - i,
+            ts=NOW - i,
+        )
+    resp = client.get("/traceroutes/partial", params={"from": "Ridge & Peak", "limit": 1})
+    assert resp.status_code == 200
+    assert (
+        f"from={quote('Ridge & Peak', safe='')}" in resp.text
+        or "from=Ridge%20%26%20Peak" in resp.text
+    )
+
+
 def test_network_graph_invalid_time_returns_422(client, db):
     insert_link(
         db, trace_id=TRACE_1, from_id=NODE_A, to_id=NODE_B, link_start=NODE_A, link_end=NODE_B

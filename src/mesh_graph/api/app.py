@@ -377,7 +377,9 @@ def create_app(
         from_node: Optional[str] = Query(default=None, alias="from"),
         to_node: Optional[str] = Query(default=None, alias="to"),
     ):
-        rows, _next = get_traceroutes(db, cursor=after, limit=limit, from_search=from_node, to_search=to_node)
+        rows, _next = get_traceroutes(
+            db, cursor=after, limit=limit, from_search=from_node, to_search=to_node
+        )
         return [dict(r) for r in rows]
 
     _static = os.path.join(os.path.dirname(__file__), "static")

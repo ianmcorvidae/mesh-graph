@@ -1,42 +1,13 @@
+{% from "partials/trace_macros.html" import trace_status, node_display_name %}
 <table>
   <thead><tr><th>Trace ID</th><th>Status</th><th>From</th><th>To</th><th>First Seen</th></tr></thead>
   <tbody>
   {% for trace in traceroutes %}
     <tr>
       <td><a href="/traceroutes/{{ trace.trace_id }}">{{ trace.trace_id }}</a></td>
-            <td style="text-align: center; font-size: 1.2em;">
-        {% if trace.reached_origin %}
-          <span title="Out and back">⤓⤒</span>
-        {% elif trace.reply_heard %}
-          <span title="Reached destination, reply lost">⤓↑</span>
-        {% elif trace.reached_dest %}
-          <span title="Reached destination, no reply">⤓</span>
-        {% else %}
-          <span title="Did not reach destination">↓</span>
-        {% endif %}
-      </td>
-<td>
-        <a href="/nodes/!{{ '%08x' % trace.from_id }}" class="node-id">
-          {% if trace.from_long_name %}
-            {{ trace.from_long_name }}{% if trace.from_short_name %} ({{ trace.from_short_name }}){% endif %}
-          {% elif trace.from_short_name %}
-            {{ trace.from_short_name }}
-          {% else %}
-            !{{ '%08x' % trace.from_id }}
-          {% endif %}
-        </a>
-      </td>
-      <td>
-        <a href="/nodes/!{{ '%08x' % trace.to_id }}" class="node-id">
-          {% if trace.to_long_name %}
-            {{ trace.to_long_name }}{% if trace.to_short_name %} ({{ trace.to_short_name }}){% endif %}
-          {% elif trace.to_short_name %}
-            {{ trace.to_short_name }}
-          {% else %}
-            !{{ '%08x' % trace.to_id }}
-          {% endif %}
-        </a>
-      </td>
+      <td style="text-align: center; font-size: 1.2em;">{{ trace_status(trace) }}</td>
+      <td><a href="/nodes/!{{ '%08x' % trace.from_id }}" class="node-id">{{ node_display_name(trace.from_id, trace.from_long_name, trace.from_short_name) }}</a></td>
+      <td><a href="/nodes/!{{ '%08x' % trace.to_id }}" class="node-id">{{ node_display_name(trace.to_id, trace.to_long_name, trace.to_short_name) }}</a></td>
       <td><time class="ts-utc" datetime="{{ trace.first_seen_ts | format_ts }}">{{ trace.first_seen_ts | format_ts }}</time></td>
     </tr>
   {% else %}
@@ -46,7 +17,7 @@
 </table>
 {% if next_cursor %}
 <div class="pagination">
-  <button hx-get="/traceroutes/partial?after={{ next_cursor }}&{% if from_id %}from={{ from_id }}&{% endif %}{% if to_id %}to={{ to_id }}&{% endif %}limit=100"
+  <button hx-get="/traceroutes/partial?after={{ next_cursor }}&{% if from_id %}from={{ from_id | urlencode }}&{% endif %}{% if to_id %}to={{ to_id | urlencode }}&{% endif %}limit=100"
           hx-target="#trace-table" hx-push-url="true" hx-indicator="#trace-spinner">
     Next page
   </button>
