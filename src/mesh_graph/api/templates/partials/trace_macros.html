@@ -1,0 +1,21 @@
+{% macro trace_status(trace) -%}
+{%- if trace.reached_origin -%}
+<span title="Out and back">⤓⤒</span>
+{%- elif trace.reply_heard -%}
+<span title="Reached destination, reply lost">⤓↑</span>
+{%- elif trace.reached_dest -%}
+<span title="Reached destination, no reply">⤓</span>
+{%- else -%}
+<span title="Did not reach destination">↓</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro node_display_name(node_id, long_name, short_name) -%}
+{%- if long_name -%}
+{{ long_name }}{% if short_name %} ({{ short_name }}){% endif %}
+{%- elif short_name -%}
+{{ short_name }}
+{%- else -%}
+!{{ '%08x' % node_id }}
+{%- endif -%}
+{%- endmacro %}

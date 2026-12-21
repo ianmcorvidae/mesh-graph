@@ -42,16 +42,18 @@
   </div>
 
   <div class="section">
+    {% from "partials/trace_macros.html" import trace_status, node_display_name %}
     <h2 class="section-title">Recent Traceroutes</h2>
     <table>
-      <thead><tr><th>Trace ID</th><th>From</th><th>To</th><th>First Seen</th></tr></thead>
+      <thead><tr><th>Trace ID</th><th>Status</th><th>From</th><th>To</th><th>First Seen</th></tr></thead>
       <tbody>
       {% for trace in recent_traces %}
         <tr>
           <td><a href="/traceroutes/{{ trace.trace_id }}">{{ trace.trace_id }}</a></td>
-          <td><a href="/nodes/!{{ '%08x' % trace.from_id }}" class="node-id">!{{ '%08x' % trace.from_id }}</a></td>
-          <td><a href="/nodes/!{{ '%08x' % trace.to_id }}" class="node-id">!{{ '%08x' % trace.to_id }}</a></td>
-           <td><time class="ts-utc" datetime="{{ trace.first_seen_ts | format_ts }}">{{ trace.first_seen_ts | format_ts }}</time></td>
+          <td style="text-align: center; font-size: 1.2em;">{{ trace_status(trace) }}</td>
+          <td><a href="/nodes/!{{ '%08x' % trace.from_id }}" class="node-id">{{ node_display_name(trace.from_id, trace.from_long_name, trace.from_short_name) }}</a></td>
+          <td><a href="/nodes/!{{ '%08x' % trace.to_id }}" class="node-id">{{ node_display_name(trace.to_id, trace.to_long_name, trace.to_short_name) }}</a></td>
+          <td><time class="ts-utc" datetime="{{ trace.first_seen_ts | format_ts }}">{{ trace.first_seen_ts | format_ts }}</time></td>
         </tr>
       {% endfor %}
       </tbody>
