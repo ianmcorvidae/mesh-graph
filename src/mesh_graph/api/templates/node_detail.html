@@ -46,7 +46,7 @@
       <button type="button" @click="$refs.graphObj.__panZoom && $refs.graphObj.__panZoom.zoomIn()" title="Zoom In">+</button>
       <button type="button" @click="$refs.graphObj.__panZoom && $refs.graphObj.__panZoom.zoomOut()" title="Zoom Out">-</button>
       <button type="button" @click="$refs.graphObj.__panZoom && $refs.graphObj.__panZoom.reset()" title="Reset Zoom">↺</button>
-      <a :href="graphUrl" target="_blank" rel="noopener" title="Open SVG in new tab">↗</a>
+      <button type="button" @click="window.open(graphUrl, '_blank', 'noopener')" title="Open SVG in new tab">↗</button>
     </div>
     <object x-ref="graphObj" :data="graphUrl" type="image/svg+xml"
             @load="loading = false; initPanZoom($el)" @error="loading = false"

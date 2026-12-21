@@ -103,8 +103,7 @@ h2 { font-size: 1.25rem; margin-bottom: 0.75rem; }
   gap: 0.25rem;
   z-index: 10;
 }
-.zoom-controls button,
-.zoom-controls a {
+.zoom-controls button {
   width: 2rem;
   height: 2rem;
   border: 1px solid var(--border);
@@ -117,11 +116,8 @@ h2 { font-size: 1.25rem; margin-bottom: 0.75rem; }
   display: flex;
   align-items: center;
   justify-content: center;
-  text-decoration: none;
-  box-sizing: border-box;
 }
-.zoom-controls button:hover,
-.zoom-controls a:hover {
+.zoom-controls button:hover {
   background: #e9ecef;
 }
 
