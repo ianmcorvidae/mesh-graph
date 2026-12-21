@@ -65,7 +65,7 @@
 
   <div class="graph-container" :class="{ loading: loading }" @wheel.prevent>
     <div x-show="loading" class="spinner"></div>
-    <div class="zoom-controls" x-show="!loading && typeof initPanZoom === 'function'" x-cloak>
+    <div class="zoom-controls" x-show="isValid() && !loading && typeof initPanZoom === 'function'" x-cloak>
       <button type="button" @click="
         let obj = Array.isArray($refs.graphObj) ? $refs.graphObj[0] : $refs.graphObj;
         if (obj && obj.__panZoom) { obj.__panZoom.zoomIn(); }
@@ -78,6 +78,7 @@
         let obj = Array.isArray($refs.graphObj) ? $refs.graphObj[0] : $refs.graphObj;
         if (obj && obj.__panZoom) { obj.__panZoom.reset(); }
       " title="Reset Zoom">↺</button>
+      <a :href="graphUrl" target="_blank" rel="noopener" title="Open SVG in new tab">↗</a>
     </div>
 
     <template x-if="isValid()">
