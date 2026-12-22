@@ -20,7 +20,7 @@
       <div x-show="fromOpen && fromResults.length > 0" style="position:absolute; top:100%; left:0; width:100%; min-width:300px; background:var(--surface); border:1px solid var(--border); z-index:50; max-height:200px; overflow-y:auto; box-shadow:0 4px 6px rgba(0,0,0,0.1); border-radius: 0.25rem;">
         <template x-for="r in fromResults" :key="r.nodenum">
           <div @click="selectNode('from', r)" style="padding:0.5rem; cursor:pointer; border-bottom:1px solid var(--border); font-size:0.9rem;" onmouseover="this.style.background='var(--bg)'" onmouseout="this.style.background='transparent'">
-            <span x-text="(r.long_name || '') + ' (' + (r.short_name || '') + ') - !' + r.nodenum.toString(16).padStart(8, '0')"></span>
+            <span x-text="formatNodeLabel(r)"></span>
           </div>
         </template>
       </div>
@@ -31,7 +31,7 @@
       <div x-show="toOpen && toResults.length > 0" style="position:absolute; top:100%; left:0; width:100%; min-width:300px; background:var(--surface); border:1px solid var(--border); z-index:50; max-height:200px; overflow-y:auto; box-shadow:0 4px 6px rgba(0,0,0,0.1); border-radius: 0.25rem;">
         <template x-for="r in toResults" :key="r.nodenum">
           <div @click="selectNode('to', r)" style="padding:0.5rem; cursor:pointer; border-bottom:1px solid var(--border); font-size:0.9rem;" onmouseover="this.style.background='var(--bg)'" onmouseout="this.style.background='transparent'">
-            <span x-text="(r.long_name || '') + ' (' + (r.short_name || '') + ') - !' + r.nodenum.toString(16).padStart(8, '0')"></span>
+            <span x-text="formatNodeLabel(r)"></span>
           </div>
         </template>
       </div>
@@ -100,8 +100,8 @@ function routesControls() {
   const p = new URLSearchParams(location.search);
   const hasTimeInUrl = p.has('start') || p.has('end');
   return {
-    fromNode: p.get('from') || '{{ from_id or "" }}',
-    toNode: p.get('to') || '{{ to_id or "" }}',
+    fromNode: {{ from_display | tojson }},
+    toNode: {{ to_display | tojson }},
     fromResults: [],
     toResults: [],
     fromOpen: false,
@@ -130,23 +130,58 @@ function routesControls() {
         }
     },
 
+    formatNodeLabel(node) {
+      const hex = '!' + node.nodenum.toString(16).padStart(8, '0');
+      const longName = node.long_name || '';
+      const shortName = node.short_name || '';
+      if (longName && shortName) return longName + ' (' + shortName + ') - ' + hex;
+      if (longName) return longName + ' - ' + hex;
+      if (shortName) return shortName + ' - ' + hex;
+      return hex;
+    },
+
+    extractNodeId(val) {
+      if (!val) return '';
+      const s = val.trim();
+      const bangMatch = s.match(/!([0-9a-fA-F]{1,8})$/);
+      if (bangMatch) {
+        return '!' + parseInt(bangMatch[1], 16).toString(16).padStart(8, '0');
+      }
+      if (/^0x[0-9a-fA-F]{1,8}$/i.test(s)) {
+        return '!' + parseInt(s, 16).toString(16).padStart(8, '0');
+      }
+      if (/^\d+$/.test(s)) {
+        const num = Number(s);
+        if (Number.isInteger(num) && num >= 0 && num <= 0xffffffff) {
+          return '!' + num.toString(16).padStart(8, '0');
+        }
+      }
+      return '';
+    },
+
+    get fromId() {
+      return this.extractNodeId(this.fromNode);
+    },
+
+    get toId() {
+      return this.extractNodeId(this.toNode);
+    },
+
     selectNode(target, node) {
-        const hex = '!' + node.nodenum.toString(16).padStart(8, '0');
-        const formatted = (node.long_name || '') + ' (' + (node.short_name || '') + ') - ' + hex;
-        this[target + 'Node'] = formatted;
+        this[target + 'Node'] = this.formatNodeLabel(node);
         this[target + 'Open'] = false;
         this.onChange();
     },
 
     isValid() {
-      return this.fromNode.includes('!') && this.toNode.includes('!');
+      return Boolean(this.fromId && this.toId);
     },
 
     get graphUrl() {
       if (!this.isValid()) return '';
       const q = new URLSearchParams({ format: 'svg', clickable: 'true' });
-      q.set('from', this.fromNode);
-      q.set('to', this.toNode);
+      q.set('from', this.fromId);
+      q.set('to', this.toId);
       q.set('direction', this.direction);
       q.set('start', localToUtc(this.start));
       q.set('end', localToUtc(this.end));
@@ -171,8 +206,8 @@ function routesControls() {
         u.searchParams.delete('start');
         u.searchParams.delete('end');
       }
-      u.searchParams.set('from', this.fromNode);
-      u.searchParams.set('to', this.toNode);
+      u.searchParams.set('from', this.fromId);
+      u.searchParams.set('to', this.toId);
       u.searchParams.set('direction', this.direction);
       if (this.minCount > 0) {
         u.searchParams.set('min_count', this.minCount);
@@ -190,8 +225,8 @@ function routesControls() {
       if (!this.isValid()) return;
 
       const q = new URLSearchParams();
-      q.set('from', this.fromNode);
-      q.set('to', this.toNode);
+      q.set('from', this.fromId);
+      q.set('to', this.toId);
       q.set('start', localToUtc(this.start));
       q.set('end', localToUtc(this.end));
       q.set('direction', this.direction);

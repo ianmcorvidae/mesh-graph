@@ -161,3 +161,24 @@ def test_routes_page_has_no_bom(client):
     assert resp.status_code == 200
     assert not resp.content.startswith(b"\xef\xbb\xbf")
     assert b"\xef\xbb\xbf" not in resp.content
+
+
+def test_routes_page_resolves_canonical_ids_and_uses_ids_in_urls(client, db):
+    upsert_node(db, nodenum=NODE_A, long_name="Alpha Peak", short_name="ALPK")
+    upsert_node(db, nodenum=NODE_B, long_name="", short_name="")
+    upsert_node(db, nodenum=NODE_C, long_name="Charlie", short_name="")
+    resp = client.get(f"/routes?from=!{NODE_A:08x}&to=!{NODE_B:08x}")
+    assert resp.status_code == 200
+    assert f'fromNode: "Alpha Peak (ALPK) - !{NODE_A:08x}"' in resp.text
+    assert f'toNode: "!{NODE_B:08x}"' in resp.text
+    assert "() - !" not in resp.text
+    assert "q.set('from', this.fromId)" in resp.text
+    assert "q.set('to', this.toId)" in resp.text
+    assert "u.searchParams.set('from', this.fromId)" in resp.text
+    assert "u.searchParams.set('to', this.toId)" in resp.text
+
+    resp_long_only = client.get(f"/routes?from=!{NODE_C:08x}&to={NODE_A}")
+    assert resp_long_only.status_code == 200
+    assert f'fromNode: "Charlie - !{NODE_C:08x}"' in resp_long_only.text
+    assert f'toNode: "Alpha Peak (ALPK) - !{NODE_A:08x}"' in resp_long_only.text
+    assert "() - !" not in resp_long_only.text
