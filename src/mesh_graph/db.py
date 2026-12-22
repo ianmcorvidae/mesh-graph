@@ -249,8 +249,13 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, coltype: s
 
 
 def parse_node_id(node_id: str) -> int:
-    """Accept '!aabbccdd', 0x-prefixed hex, plain hex, or decimal."""
+    """Accept '!aabbccdd', 0x-prefixed hex, plain hex, or decimal. Also supports 'Name - !aabbccdd'"""
     s = node_id.strip()
+
+    # Extract trailing !hex if formatted as 'Name - !hex'
+    if " - !" in s:
+        s = "!" + s.split(" - !")[-1]
+
     if s.startswith("!"):
         return int(s[1:], 16)
     if s.lower().startswith("0x"):
@@ -696,3 +701,57 @@ def get_max_ts_for_trace(conn: sqlite3.Connection, trace_id: int) -> int:
     link_ts = _max_ts(conn, "traceroute_link", ["trace_id = ?"], [trace_id])
     uplink_ts = _max_ts(conn, "traceroute_uplink", ["trace_id = ?"], [trace_id])
     return max(link_ts, uplink_ts)
+
+
+def get_routes_links_between_nodes(
+    conn: sqlite3.Connection,
+    node_a: int,
+    node_b: int,
+    start_ts: Optional[int] = None,
+    end_ts: Optional[int] = None,
+) -> list[sqlite3.Row]:
+    clauses = [
+        "(a.link_start = ? OR a.link_end = ?)",
+        "(b.link_start = ? OR b.link_end = ?)",
+    ]
+    params: list = [node_a, node_a, node_b, node_b]
+
+    if start_ts is not None:
+        clauses.append("a.ts >= ? AND b.ts >= ?")
+        params.extend([start_ts, start_ts])
+    if end_ts is not None:
+        clauses.append("a.ts <= ? AND b.ts <= ?")
+        params.extend([end_ts, end_ts])
+
+    query = (
+        "SELECT DISTINCT a.trace_id, a.from_id, a.to_id "
+        "FROM traceroute_link a "
+        "JOIN traceroute_link b "
+        "ON a.trace_id = b.trace_id AND a.from_id = b.from_id AND a.to_id = b.to_id "
+        f"WHERE {' AND '.join(clauses)}"
+    )
+
+    with traced_span("db.get_routes_links_between_nodes", warn_ms=500) as span:
+        rows = conn.execute(query, params).fetchall()
+        matched_keys = {(r["trace_id"], r["from_id"], r["to_id"]) for r in rows}
+        if not matched_keys:
+            return []
+
+        trace_ids = sorted({k[0] for k in matched_keys})
+        tw_c, tw_p = _time_window(start_ts, end_ts)
+        all_links: list[sqlite3.Row] = []
+        for batch in _batched(trace_ids, 900):
+            placeholders = ",".join("?" * len(batch))
+            where_parts = [f"trace_id IN ({placeholders})", *tw_c]
+            links_query = (
+                f"SELECT * FROM traceroute_link WHERE {' AND '.join(where_parts)} "
+                "ORDER BY ts ASC, is_reply ASC, is_fast_path DESC, link_start ASC, link_end ASC"
+            )
+            batch_links = conn.execute(links_query, [*batch, *tw_p]).fetchall()
+            all_links.extend(
+                r for r in batch_links if (r["trace_id"], r["from_id"], r["to_id"]) in matched_keys
+            )
+
+        span.set_attribute("db.trace_count", len(matched_keys))
+        span.set_attribute("db.link_count", len(all_links))
+        return all_links

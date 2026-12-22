@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
@@ -20,6 +20,7 @@ from mesh_graph.db import (
     get_traceroutes_for_node,
     parse_node_id,
 )
+from mesh_graph.graph.builder import compute_route_paths
 from mesh_graph.utils import node_id_format, node_id_str, parse_time_bounds
 
 router = APIRouter()
@@ -360,3 +361,91 @@ def traceroute_detail(
             "geojson_url": geojson_url,
         },
     )
+
+
+def _format_route_node_display(db, raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    try:
+        nid = parse_node_id(raw)
+    except ValueError:
+        return raw.strip()
+    hex_id = f"!{nid:08x}"
+    node = get_node(db, nid)
+    if node is None:
+        return hex_id
+    long_name = node["long_name"] or ""
+    short_name = node["short_name"] or ""
+    if long_name and short_name:
+        return f"{long_name} ({short_name}) - {hex_id}"
+    if long_name:
+        return f"{long_name} - {hex_id}"
+    if short_name:
+        return f"{short_name} - {hex_id}"
+    return hex_id
+
+
+@router.get("/routes", response_class=HTMLResponse)
+def routes_page(
+    request: Request,
+    from_node: Optional[str] = Query(default=None, alias="from"),
+    to_node: Optional[str] = Query(default=None, alias="to"),
+):
+    db = _get_db(request)
+    default_start, default_end = _default_time_bounds()
+    return templates.TemplateResponse(
+        request,
+        "routes.html",
+        {
+            "default_start": default_start,
+            "default_end": default_end,
+            "from_id": from_node,
+            "to_id": to_node,
+            "from_display": _format_route_node_display(db, from_node),
+            "to_display": _format_route_node_display(db, to_node),
+        },
+    )
+
+
+@router.get("/api/routes_max_count")
+def routes_max_count(
+    request: Request,
+    from_node: Optional[str] = Query(default=None, alias="from"),
+    to_node: Optional[str] = Query(default=None, alias="to"),
+    start: Optional[str] = Query(default=None),
+    end: Optional[str] = Query(default=None),
+    direction: Literal["both", "out", "in"] = Query(default="both"),
+):
+    if not from_node or not to_node:
+        return {"max_frequency": 0, "total_paths": 0, "path_frequencies": []}
+
+    db = _get_db(request)
+    try:
+        from_id = parse_node_id(from_node)
+        to_id = parse_node_id(to_node)
+    except ValueError:
+        return {"max_frequency": 0, "total_paths": 0, "path_frequencies": []}
+
+    try:
+        start_ts, end_ts = parse_time_bounds(start, end)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    path_counts, _ = compute_route_paths(
+        db,
+        from_id,
+        to_id,
+        start_ts=start_ts,
+        end_ts=end_ts,
+        direction=direction,
+    )
+
+    if not path_counts:
+        return {"max_frequency": 0, "total_paths": 0, "path_frequencies": []}
+
+    freqs = list(path_counts.values())
+    return {
+        "max_frequency": max(freqs),
+        "total_paths": len(freqs),
+        "path_frequencies": freqs,
+    }
